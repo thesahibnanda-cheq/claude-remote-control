@@ -227,13 +227,13 @@ download_release() {
 		return
 	fi
 	say "Downloading ${VERSION:-the latest} release of $REPOSITORY"
-	if download_with_gh "$target" || download_with_curl "$target"; then
+	if download_with_curl "$target" || download_with_gh "$target"; then
 		return
 	fi
 	if [[ -s "$WORK_DIR/gh.log" ]]; then
 		sed 's/^/    gh: /' "$WORK_DIR/gh.log" >&2
 	fi
-	fail "could not download the release. The repository is private, so install GitHub CLI (brew install gh) and log in with an account that can see $REPOSITORY (gh auth login), then run install.sh again."
+	fail "could not download the release from https://github.com/$REPOSITORY/releases. Check your internet connection and that a release exists, then run install.sh again."
 }
 
 verify_and_extract() {

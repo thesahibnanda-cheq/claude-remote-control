@@ -1,32 +1,35 @@
-# claudeRemoteControl
+# Claude Remote Control
 
 Use Claude Code on your Mac from your phone.
 
 `claude --remoteControl` opens your Claude chats in tmux, serves a small phone-friendly web page on your Mac, and makes it reachable through a private Cloudflare link. The link is copied to your clipboard: open it on your phone and keep working.
+
+## Installation
+
+On an Apple Silicon (M-chip) Mac with [Homebrew](https://brew.sh) and [Claude Code](https://claude.com/claude-code):
+
+```sh
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/thesahibnanda-cheq/claude-remote-control/main/install.sh)"
+```
+
+Then open a new terminal tab and run `claude --remoteControl`.
+
+The whole script downloads before it runs, and it never uses sudo. Running it again is safe and updates to the latest release. To remove it, see [Uninstall](#uninstall).
 
 ## Requirements
 
 - An Apple Silicon (M-chip) Mac running macOS. `install.sh` refuses anything else.
 - [Homebrew](https://brew.sh). Installing Homebrew asks for your Mac password once, so `install.sh` never does it for you.
 - [Claude Code](https://claude.com/claude-code), logged in.
-- [GitHub CLI](https://cli.github.com) logged in to an account that can see this private repository, to download releases.
 
 `install.sh` installs everything else.
 
-## Install
-
-```sh
-gh repo clone thesahibnanda-cheq/claude-remote-control
-cd claude-remote-control
-./install.sh
-```
-
-It never uses sudo, and running it again is safe. It does these steps in order:
+## What install.sh does
 
 1. Stops unless this is an Apple Silicon Mac running macOS, or if it was started with sudo.
 2. Installs whatever is missing of tmux, cloudflared, whisper.cpp and ffmpeg with Homebrew.
 3. Downloads the English whisper model to `~/whisper/models/ggml-base.en.bin` if it is missing, and checks its SHA-256.
-4. Downloads the latest release built by CI, checks it against `SHA256SUMS`, and installs `claude-remote-control` and `ai_hooks` into `~/.claude-remote-control/bin`.
+4. Downloads the latest release built by CI from GitHub (with `gh` as a fallback), checks it against `SHA256SUMS`, and installs `claude-remote-control` and `ai_hooks` into `~/.claude-remote-control/bin`.
 5. Adds the `claude()` function to `~/.zshrc`, between `# >>> claude-remote-control >>>` markers. It gives you `claude --remoteControl`, `claude --oldSession`, and the "Continue from phone" line when Claude exits. An older `ai_hooks` block is replaced. If `~/.zshrc` already defines its own `claude()`, the script stops before changing anything.
 6. Adds the SessionStart and SessionEnd hooks for `ai_hooks` to `~/.claude/settings.json`. Every other setting and hook is kept.
 
@@ -34,17 +37,25 @@ Before changing `~/.zshrc` or `settings.json`, it saves a copy next to it (`.bef
 
 Options:
 
-- `./install.sh --version v1.2.3` installs one release.
-- `./install.sh --from-dir DIR` installs from a folder holding the release files.
+- Add `install --version v1.2.3` after the install command to install one release:
+  `bash -c "$(curl -fsSL https://raw.githubusercontent.com/thesahibnanda-cheq/claude-remote-control/main/install.sh)" install --version v1.2.3`
+- `./install.sh --from-dir DIR`, run from a clone, installs from a folder holding the release files.
 - `CLAUDE_REMOTE_HOME` changes the install folder.
 
 Open a new terminal tab, or run `source ~/.zshrc`.
 
 ### Uninstall
 
+This removes the programs, the `claude()` function and the Claude hooks:
+
 ```sh
-./uninstall.sh                 # removes the programs, the claude() function and the Claude hooks
-./uninstall.sh --remove-tools  # also removes the Homebrew tools and the model that install.sh added
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/thesahibnanda-cheq/claude-remote-control/main/uninstall.sh)"
+```
+
+This also removes the Homebrew tools and the whisper model that `install.sh` added:
+
+```sh
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/thesahibnanda-cheq/claude-remote-control/main/uninstall.sh)" uninstall --remove-tools
 ```
 
 Tools that were on the Mac before `install.sh` ran are never removed. Your chats and their history are not touched.

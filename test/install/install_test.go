@@ -121,12 +121,19 @@ uninstall)
 esac`)
 	s.writeShim("curl", `echo "curl $*" >>"$FAKE_LOG"
 output=""
+url=""
 while [ $# -gt 0 ]; do
-	[ "$1" = -o ] && output="$2"
+	case "$1" in
+	-o) output="$2"; shift ;;
+	https:*) url="$1" ;;
+	esac
 	shift
 done
-[ "${FAKE_CURL:-fail}" = junk ] || exit 22
-echo "not a model" >"$output"`)
+case "${FAKE_CURL:-fail}:$url" in
+junk:*huggingface*) echo "not a model" >"$output" ;;
+release:*/releases/*) cp "$FAKE_RELEASE/${url##*/}" "$output" ;;
+*) exit 22 ;;
+esac`)
 	s.writeShim("gh", `echo "gh $* GH_TOKEN=${GH_TOKEN:-}" >>"$FAKE_LOG"
 if [ "$1 $2" = "auth token" ]; then
 	[ "${FAKE_GH:-}" = needs-token ] && echo "`+fakeToken+`" && exit 0
@@ -599,7 +606,7 @@ func TestDownloadFailureExplainsWhatToDo(t *testing.T) {
 	s.addAllTools()
 	s.addModel()
 	r := s.run("install.sh")
-	mustFail(t, r, "gh auth login")
+	mustFail(t, r, "could not download the release")
 	if !strings.Contains(r.stderr, "HTTP 404") {
 		t.Errorf("gh's own error was not shown:\n%s", r.stderr)
 	}
@@ -709,5 +716,35 @@ func TestUninstallRemoveTools(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(s.home, "whisper", "models", "ggml-base.en.bin")); err != nil {
 		t.Error("a model the script did not download was removed")
+	}
+}
+
+func TestDownloadsPublicReleaseWithoutGitHubCLI(t *testing.T) {
+	cases := map[string]struct {
+		args []string
+		url  string
+	}{
+		"latest":      {nil, "https://github.com/thesahibnanda-cheq/claude-remote-control/releases/latest/download/" + archiveName},
+		"one release": {[]string{"--version", "v1.2.3"}, "https://github.com/thesahibnanda-cheq/claude-remote-control/releases/download/v1.2.3/" + archiveName},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t)
+			s.addAllTools()
+			s.addModel()
+			s.env["FAKE_CURL"] = "release"
+			s.env["FAKE_GH"] = "ok"
+			mustSucceed(t, s.run("install.sh", tc.args...))
+			calls := s.calls()
+			if !strings.Contains(calls, tc.url) {
+				t.Errorf("curl was not used for %s:\n%s", tc.url, calls)
+			}
+			if strings.Contains(calls, "gh release") {
+				t.Errorf("gh was used although the public download worked:\n%s", calls)
+			}
+			if _, err := os.Stat(filepath.Join(s.binDir(), "claude-remote-control")); err != nil {
+				t.Errorf("program not installed: %v", err)
+			}
+		})
 	}
 }
