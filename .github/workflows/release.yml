@@ -70,7 +70,9 @@ jobs:
         run: test "$(uname -m)" = arm64
 
       - name: Build
-        run: scripts/release.sh dist
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: scripts/release.sh dist "$TAG"
 
       - name: Publish the release
         env:
@@ -106,6 +108,7 @@ jobs:
           done
           test -f "$HOME/whisper/models/ggml-base.en.bin"
           "$HOME/.claude-remote-control/bin/claude-remote-control" --help
+          test "$("$HOME/.claude-remote-control/bin/claude-remote-control" --version)" = "claude-remote-control $TAG"
           zsh -n "$HOME/.zshrc"
           grep -qxF '# >>> claude-remote-control >>>' "$HOME/.zshrc"
           test "$(grep -c 'ai_hooks -agent claude' "$HOME/.claude/settings.json")" = 2
@@ -119,6 +122,7 @@ jobs:
           before="$(shasum "$HOME/.zshrc" "$HOME/.claude/settings.json")"
           ./install.sh --version "$TAG" | tee second-run.log
           grep -qF 'already set up' second-run.log
+          grep -qF "$TAG is already installed" second-run.log
           test "$before" = "$(shasum "$HOME/.zshrc" "$HOME/.claude/settings.json")"
 
       - name: Uninstall

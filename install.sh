@@ -14,12 +14,15 @@ readonly BLOCK_END="# <<< claude-remote-control <<<"
 readonly OLD_BLOCK_START="# >>> ai_hooks claude --oldSession >>>"
 readonly OLD_BLOCK_END="# <<< ai_hooks claude --oldSession <<<"
 readonly ONLY_APPLE_SILICON="claude-remote-control only works on Apple Silicon (M-chip) Macs running macOS."
+readonly VERSION_PATTERN='^v[0-9]+\.[0-9]+\.[0-9]+$'
+readonly UNKNOWN_VERSION="unknown"
 
 INSTALL_DIR="${CLAUDE_REMOTE_HOME:-$HOME/.claude-remote-control}"
 BIN_DIR="$INSTALL_DIR/bin"
 STATE_FILE="$INSTALL_DIR/installed-by-script.txt"
 ZSHRC="${ZDOTDIR:-$HOME}/.zshrc"
 VERSION=""
+DOWNLOAD_TAG=""
 FROM_DIR=""
 WORK_DIR=""
 
@@ -34,7 +37,7 @@ Install claude-remote-control on this Mac.
 Installs tmux, cloudflared, whisper.cpp and ffmpeg with Homebrew when they are missing,
 the whisper model, both programs into $BIN_DIR,
 the claude() function in $ZSHRC and the Claude hooks in ~/.claude/settings.json.
-Never uses sudo. Running it again is safe.
+Never uses sudo. Running it again is safe: it updates to the latest release, or does nothing if you have it.
 EOF
 }
 
@@ -69,7 +72,7 @@ parse_arguments() {
 			exit 0
 			;;
 		--version)
-			[[ $# -ge 2 && -n "$2" ]] || fail "--version needs a release tag, for example v1.0.0"
+			[[ $# -ge 2 && "$2" =~ $VERSION_PATTERN ]] || fail "--version needs a release tag, for example v1.0.0"
 			VERSION="$2"
 			shift 2
 			;;
@@ -191,8 +194,8 @@ download_with_gh() {
 	local target="$1"
 	local log="$WORK_DIR/gh.log"
 	command -v gh >/dev/null 2>&1 || return 1
-	if [[ -n "$VERSION" ]]; then
-		set -- release download "$VERSION"
+	if [[ -n "$DOWNLOAD_TAG" ]]; then
+		set -- release download "$DOWNLOAD_TAG"
 	else
 		set -- release download
 	fi
@@ -211,8 +214,8 @@ download_with_gh() {
 download_with_curl() {
 	local target="$1"
 	local base="https://github.com/$REPOSITORY/releases/latest/download"
-	if [[ -n "$VERSION" ]]; then
-		base="https://github.com/$REPOSITORY/releases/download/$VERSION"
+	if [[ -n "$DOWNLOAD_TAG" ]]; then
+		base="https://github.com/$REPOSITORY/releases/download/$DOWNLOAD_TAG"
 	fi
 	curl -fsSL --retry 3 -o "$target/$ARCHIVE_NAME" "$base/$ARCHIVE_NAME" 2>/dev/null &&
 		curl -fsSL --retry 3 -o "$target/$CHECKSUMS_NAME" "$base/$CHECKSUMS_NAME" 2>/dev/null
@@ -226,7 +229,7 @@ download_release() {
 			fail "$FROM_DIR must hold $ARCHIVE_NAME and $CHECKSUMS_NAME"
 		return
 	fi
-	say "Downloading ${VERSION:-the latest} release of $REPOSITORY"
+	say "Downloading ${DOWNLOAD_TAG:-the latest release} from $REPOSITORY"
 	if download_with_curl "$target" || download_with_gh "$target"; then
 		return
 	fi
@@ -254,7 +257,65 @@ verify_and_extract() {
 	done
 }
 
+installed_version() {
+	[[ -e "$BIN_DIR/claude-remote-control" ]] || return 0
+	local output
+	output="$("$BIN_DIR/claude-remote-control" --version 2>/dev/null || true)"
+	case "$output" in
+	"claude-remote-control "?*) printf '%s\n' "${output#claude-remote-control }" ;;
+	*) printf '%s\n' "$UNKNOWN_VERSION" ;;
+	esac
+}
+
+latest_release() {
+	local tag=""
+	local url
+	url="$(curl -fsSLI --retry 2 -o /dev/null -w '%{url_effective}' "https://github.com/$REPOSITORY/releases/latest" 2>/dev/null || true)"
+	case "$url" in
+	*/releases/tag/*) tag="${url##*/}" ;;
+	esac
+	if [[ ! "$tag" =~ $VERSION_PATTERN ]] && command -v gh >/dev/null 2>&1; then
+		tag="$(gh release view --repo "$REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)"
+	fi
+	if [[ "$tag" =~ $VERSION_PATTERN ]]; then
+		printf '%s\n' "$tag"
+	fi
+}
+
+report_install() {
+	local before="$1"
+	local after="$2"
+	if [[ -z "$before" ]]; then
+		done_step "Installed claude-remote-control $after"
+	elif [[ "$before" == "$UNKNOWN_VERSION" ]]; then
+		done_step "Updated claude-remote-control from an older version to $after"
+	elif [[ "$before" == "$after" ]]; then
+		done_step "Reinstalled claude-remote-control $after"
+	else
+		done_step "Updated claude-remote-control from $before to $after"
+	fi
+	if [[ -n "$before" && "$before" != "$after" ]] && pgrep -x claude-remote-control >/dev/null 2>&1; then
+		warn "Remote control is running the old version. Stop it with Ctrl+C and start it again to use $after."
+	fi
+}
+
 install_programs() {
+	say "Checking claude-remote-control"
+	local before
+	before="$(installed_version)"
+	if [[ -n "$VERSION" ]]; then
+		DOWNLOAD_TAG="$VERSION"
+	elif [[ -z "$FROM_DIR" ]]; then
+		DOWNLOAD_TAG="$(latest_release)"
+	fi
+	if [[ -n "$DOWNLOAD_TAG" && "$before" == "$DOWNLOAD_TAG" ]]; then
+		if [[ -n "$VERSION" ]]; then
+			done_step "$DOWNLOAD_TAG is already installed"
+		else
+			done_step "$DOWNLOAD_TAG is already the latest release"
+		fi
+		return
+	fi
 	local downloads="$WORK_DIR/downloads"
 	local extracted="$WORK_DIR/extracted"
 	mkdir -p "$downloads" "$extracted"
@@ -270,6 +331,7 @@ install_programs() {
 	"$BIN_DIR/claude-remote-control" --help >/dev/null || fail "the installed claude-remote-control does not start"
 	"$BIN_DIR/ai_hooks" -h >/dev/null 2>&1 || fail "the installed ai_hooks does not start"
 	done_step "programs installed in $BIN_DIR"
+	report_install "$before" "$(installed_version)"
 }
 
 resolved_zshrc() {

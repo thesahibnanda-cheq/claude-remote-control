@@ -24,8 +24,11 @@ const (
 
   claude --remoteControl               show all chats
   claude --remoteControl <session-id>  open one chat
+  claude --remoteControl --version     show the installed version
 `
 )
+
+var version = "dev"
 
 var sessionIDPattern = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z_-]{0,99}$`)
 
@@ -38,6 +41,9 @@ func run(args []string) int {
 	switch {
 	case len(args) == 1 && (args[0] == "-h" || args[0] == "--help"):
 		fmt.Print(usage)
+		return 0
+	case len(args) == 1 && args[0] == "--version":
+		fmt.Println("claude-remote-control " + version)
 		return 0
 	case len(args) == 1 && sessionIDPattern.MatchString(args[0]):
 		sessionID = args[0]

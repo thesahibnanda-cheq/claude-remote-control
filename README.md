@@ -14,7 +14,17 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/thesahibnanda-cheq/claud
 
 Then open a new terminal tab and run `claude --remoteControl`.
 
-The whole script downloads before it runs, and it never uses sudo. Running it again is safe and updates to the latest release. To remove it, see [Uninstall](#uninstall).
+The whole script downloads before it runs, and it never uses sudo. To remove it, see [Uninstall](#uninstall).
+
+### Updating
+
+Run the same command again. What happens depends on what's installed:
+
+- An older release gets updated, and it tells you "Updated claude-remote-control from v0.1.0 to v0.1.1".
+- If you already have the latest release, nothing is downloaded. It only checks that the tools, the model, `~/.zshrc` and the Claude hooks are still in place.
+- If remote control is running during an update, it reminds you to restart it with Ctrl+C.
+
+`claude --remoteControl --version` shows the installed version.
 
 ## Requirements
 
@@ -29,7 +39,7 @@ The whole script downloads before it runs, and it never uses sudo. Running it ag
 1. Stops unless this is an Apple Silicon Mac running macOS, or if it was started with sudo.
 2. Installs whatever is missing of tmux, cloudflared, whisper.cpp and ffmpeg with Homebrew.
 3. Downloads the English whisper model to `~/whisper/models/ggml-base.en.bin` if it is missing, and checks its SHA-256.
-4. Downloads the latest release built by CI from GitHub (with `gh` as a fallback), checks it against `SHA256SUMS`, and installs `claude-remote-control` and `ai_hooks` into `~/.claude-remote-control/bin`.
+4. Compares the installed version with the latest release. If they differ, it downloads the release built by CI from GitHub (with `gh` as a fallback), checks it against `SHA256SUMS`, and installs `claude-remote-control` and `ai_hooks` into `~/.claude-remote-control/bin`.
 5. Adds the `claude()` function to `~/.zshrc`, between `# >>> claude-remote-control >>>` markers. It gives you `claude --remoteControl`, `claude --oldSession`, and the "Continue from phone" line when Claude exits. An older `ai_hooks` block is replaced. If `~/.zshrc` already defines its own `claude()`, the script stops before changing anything.
 6. Adds the SessionStart and SessionEnd hooks for `ai_hooks` to `~/.claude/settings.json`. Every other setting and hook is kept.
 

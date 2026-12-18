@@ -13,14 +13,15 @@ import (
 )
 
 const (
-	archiveName   = "claude-remote-control-darwin-arm64.tar.gz"
-	checksumsName = "SHA256SUMS"
-	blockStart    = "# >>> claude-remote-control >>>"
-	blockEnd      = "# <<< claude-remote-control <<<"
-	oldBlockStart = "# >>> ai_hooks claude --oldSession >>>"
-	oldBlockEnd   = "# <<< ai_hooks claude --oldSession <<<"
-	onlyAppleText = "only works on Apple Silicon (M-chip) Macs running macOS"
-	fakeToken     = "token-for-owner"
+	archiveName    = "claude-remote-control-darwin-arm64.tar.gz"
+	checksumsName  = "SHA256SUMS"
+	blockStart     = "# >>> claude-remote-control >>>"
+	blockEnd       = "# <<< claude-remote-control <<<"
+	oldBlockStart  = "# >>> ai_hooks claude --oldSession >>>"
+	oldBlockEnd    = "# <<< ai_hooks claude --oldSession <<<"
+	onlyAppleText  = "only works on Apple Silicon (M-chip) Macs running macOS"
+	fakeToken      = "token-for-owner"
+	releaseVersion = "v9.9.9"
 )
 
 var (
@@ -43,7 +44,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	releaseDir = dir
-	build := exec.Command("/bin/bash", filepath.Join(root, "scripts", "release.sh"), dir)
+	build := exec.Command("/bin/bash", filepath.Join(root, "scripts", "release.sh"), dir, releaseVersion)
 	build.Dir = root
 	if output, err := build.CombinedOutput(); err != nil {
 		panic(fmt.Sprintf("release build failed: %v\n%s", err, output))
@@ -102,6 +103,7 @@ func newSandbox(t *testing.T) *sandbox {
 	}
 	s.writeShim("uname", `case "$1" in -s) echo "${FAKE_KERNEL:-Darwin}" ;; -m) echo "${FAKE_MACHINE:-arm64}" ;; *) echo Darwin ;; esac`)
 	s.writeShim("sysctl", `[ "$2" = hw.optional.arm64 ] && echo "${FAKE_ARM64:-1}"`)
+	s.writeShim("pgrep", `[ "${FAKE_RUNNING:-}" = 1 ]`)
 	s.writeShim("id", `[ "$1" = -u ] && echo "${FAKE_UID:-501}"`)
 	s.writeShim("brew", `echo "brew $*" >>"$FAKE_LOG"
 case "$1" in
@@ -122,19 +124,30 @@ esac`)
 	s.writeShim("curl", `echo "curl $*" >>"$FAKE_LOG"
 output=""
 url=""
+write=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-o) output="$2"; shift ;;
+	-w) write="$2"; shift ;;
 	https:*) url="$1" ;;
 	esac
 	shift
 done
+if [ "$write" = "%{url_effective}" ]; then
+	[ -n "${FAKE_LATEST:-}" ] || exit 22
+	echo "https://github.com/thesahibnanda-cheq/claude-remote-control/releases/tag/$FAKE_LATEST"
+	exit 0
+fi
 case "${FAKE_CURL:-fail}:$url" in
 junk:*huggingface*) echo "not a model" >"$output" ;;
 release:*/releases/*) cp "$FAKE_RELEASE/${url##*/}" "$output" ;;
 *) exit 22 ;;
 esac`)
 	s.writeShim("gh", `echo "gh $* GH_TOKEN=${GH_TOKEN:-}" >>"$FAKE_LOG"
+if [ "$1 $2" = "release view" ]; then
+	[ "${FAKE_GH:-}" = ok ] && [ -n "${FAKE_GH_LATEST:-}" ] && echo "$FAKE_GH_LATEST" && exit 0
+	exit 1
+fi
 if [ "$1 $2" = "auth token" ]; then
 	[ "${FAKE_GH:-}" = needs-token ] && echo "`+fakeToken+`" && exit 0
 	exit 1
@@ -617,7 +630,7 @@ func TestArgumentErrors(t *testing.T) {
 	mustFail(t, s.run("install.sh", "--bogus"), "unknown option")
 	mustFail(t, s.run("install.sh", "--version"), "--version needs")
 	mustFail(t, s.run("install.sh", "--from-dir", "/does/not/exist"), "--from-dir needs")
-	mustFail(t, s.run("install.sh", "--version", "v1", "--from-dir", releaseDir), "not both")
+	mustFail(t, s.run("install.sh", "--version", "v1.0.0", "--from-dir", releaseDir), "not both")
 	help := s.run("install.sh", "--help")
 	mustSucceed(t, help)
 	if !strings.Contains(help.stdout, "Never uses sudo") {
@@ -739,7 +752,7 @@ func TestDownloadsPublicReleaseWithoutGitHubCLI(t *testing.T) {
 			if !strings.Contains(calls, tc.url) {
 				t.Errorf("curl was not used for %s:\n%s", tc.url, calls)
 			}
-			if strings.Contains(calls, "gh release") {
+			if strings.Contains(calls, "gh release download") {
 				t.Errorf("gh was used although the public download worked:\n%s", calls)
 			}
 			if _, err := os.Stat(filepath.Join(s.binDir(), "claude-remote-control")); err != nil {
@@ -747,4 +760,157 @@ func TestDownloadsPublicReleaseWithoutGitHubCLI(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (s *sandbox) installFakeProgram(versionOutput string) {
+	s.t.Helper()
+	path := filepath.Join(s.binDir(), "claude-remote-control")
+	body := "#!/bin/sh\n[ \"$1\" = --version ] && { " + versionOutput + "; }\nexit 0\n"
+	s.writeFile(path, body, 0o755)
+	s.writeFile(filepath.Join(s.binDir(), "ai_hooks"), "#!/bin/sh\nexit 0\n", 0o755)
+}
+
+func (s *sandbox) installedVersion() string {
+	s.t.Helper()
+	output, err := exec.Command(filepath.Join(s.binDir(), "claude-remote-control"), "--version").Output()
+	if err != nil {
+		s.t.Fatalf("installed program has no version: %v", err)
+	}
+	return strings.TrimSpace(string(output))
+}
+
+func newPublicSandbox(t *testing.T) *sandbox {
+	t.Helper()
+	s := newSandbox(t)
+	s.addAllTools()
+	s.addModel()
+	s.env["FAKE_CURL"] = "release"
+	s.env["FAKE_LATEST"] = releaseVersion
+	return s
+}
+
+func downloadedArchive(calls string) bool {
+	return strings.Contains(calls, "/"+archiveName)
+}
+
+func TestFreshInstallReportsTheVersion(t *testing.T) {
+	s := newPublicSandbox(t)
+	r := s.run("install.sh")
+	mustSucceed(t, r)
+	if !strings.Contains(r.stdout, "Installed claude-remote-control "+releaseVersion) {
+		t.Errorf("stdout:\n%s", r.stdout)
+	}
+	if got := s.installedVersion(); got != "claude-remote-control "+releaseVersion {
+		t.Errorf("installed version = %q", got)
+	}
+}
+
+func TestUpToDateInstallSkipsTheDownload(t *testing.T) {
+	s := newPublicSandbox(t)
+	mustSucceed(t, s.run("install.sh"))
+	s.clearCalls()
+
+	r := s.run("install.sh")
+	mustSucceed(t, r)
+	if downloadedArchive(s.calls()) {
+		t.Errorf("the release was downloaded again:\n%s", s.calls())
+	}
+	if !strings.Contains(r.stdout, releaseVersion+" is already the latest release") {
+		t.Errorf("stdout:\n%s", r.stdout)
+	}
+	if !strings.Contains(r.stdout, "Claude hooks are already set up") {
+		t.Errorf("the other steps did not run:\n%s", r.stdout)
+	}
+}
+
+func TestOlderInstallIsUpdated(t *testing.T) {
+	s := newPublicSandbox(t)
+	s.installFakeProgram("echo 'claude-remote-control v0.0.1'")
+	r := s.run("install.sh")
+	mustSucceed(t, r)
+	if !downloadedArchive(s.calls()) {
+		t.Errorf("the new release was not downloaded:\n%s", s.calls())
+	}
+	if !strings.Contains(r.stdout, "Updated claude-remote-control from v0.0.1 to "+releaseVersion) {
+		t.Errorf("stdout:\n%s", r.stdout)
+	}
+	if got := s.installedVersion(); got != "claude-remote-control "+releaseVersion {
+		t.Errorf("installed version = %q", got)
+	}
+}
+
+func TestInstallWithoutVersionFlagIsUpdated(t *testing.T) {
+	s := newPublicSandbox(t)
+	s.installFakeProgram("echo 'That is not a valid session ID.' >&2; exit 2")
+	r := s.run("install.sh")
+	mustSucceed(t, r)
+	if !strings.Contains(r.stdout, "Updated claude-remote-control from an older version to "+releaseVersion) {
+		t.Errorf("stdout:\n%s", r.stdout)
+	}
+}
+
+func TestChosenVersionThatIsInstalledSkipsTheDownload(t *testing.T) {
+	s := newPublicSandbox(t)
+	s.env["FAKE_LATEST"] = ""
+	mustSucceed(t, s.run("install.sh", "--version", releaseVersion))
+	s.clearCalls()
+
+	r := s.run("install.sh", "--version", releaseVersion)
+	mustSucceed(t, r)
+	if downloadedArchive(s.calls()) || strings.Contains(s.calls(), "releases/latest") {
+		t.Errorf("unexpected network calls:\n%s", s.calls())
+	}
+	if !strings.Contains(r.stdout, releaseVersion+" is already installed") {
+		t.Errorf("stdout:\n%s", r.stdout)
+	}
+}
+
+func TestLatestFromGitHubCLIWhenRedirectFails(t *testing.T) {
+	s := newPublicSandbox(t)
+	mustSucceed(t, s.run("install.sh"))
+	s.clearCalls()
+	s.env["FAKE_LATEST"] = ""
+	s.env["FAKE_GH"] = "ok"
+	s.env["FAKE_GH_LATEST"] = releaseVersion
+
+	r := s.run("install.sh")
+	mustSucceed(t, r)
+	if downloadedArchive(s.calls()) {
+		t.Errorf("the release was downloaded again:\n%s", s.calls())
+	}
+	if !strings.Contains(s.calls(), "gh release view --repo thesahibnanda-cheq/claude-remote-control") {
+		t.Errorf("gh was not asked for the latest release:\n%s", s.calls())
+	}
+}
+
+func TestUnknownLatestStillInstalls(t *testing.T) {
+	s := newPublicSandbox(t)
+	mustSucceed(t, s.run("install.sh"))
+	s.clearCalls()
+	s.env["FAKE_LATEST"] = ""
+
+	r := s.run("install.sh")
+	mustSucceed(t, r)
+	if !downloadedArchive(s.calls()) {
+		t.Errorf("the release was not downloaded:\n%s", s.calls())
+	}
+	if !strings.Contains(r.stdout, "Reinstalled claude-remote-control "+releaseVersion) {
+		t.Errorf("stdout:\n%s", r.stdout)
+	}
+}
+
+func TestUpdateWhileRemoteControlRunsWarns(t *testing.T) {
+	s := newPublicSandbox(t)
+	s.installFakeProgram("echo 'claude-remote-control v0.0.1'")
+	s.env["FAKE_RUNNING"] = "1"
+	r := s.run("install.sh")
+	mustSucceed(t, r)
+	if !strings.Contains(r.stderr, "Remote control is running") {
+		t.Errorf("stderr:\n%s", r.stderr)
+	}
+}
+
+func TestBadVersionArgumentIsRefused(t *testing.T) {
+	s := newSandbox(t)
+	mustFail(t, s.run("install.sh", "--version", "latest; rm -rf /"), "--version needs a release tag")
 }
