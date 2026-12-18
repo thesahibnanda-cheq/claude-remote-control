@@ -189,9 +189,15 @@ go test -count=1 -race ./...
 
 Binaries are built only by GitHub Actions, on Apple Silicon macOS runners.
 
-- `.github/workflows/ci.yml` runs on every push and pull request: gofmt, vet, shellcheck, actionlint and the full race test suite.
-- `.github/workflows/release.yml` runs when a `v*` tag is pushed. It runs the same checks, builds both programs with `scripts/release.sh`, and publishes a GitHub release with the archive, `SHA256SUMS`, `install.sh` and `uninstall.sh`. Then it installs that release on a clean runner, checks the result, runs the installer again to confirm nothing changes, and uninstalls.
+- `.github/workflows/ci.yml` runs on pushes to other branches and on pull requests: gofmt, vet, shellcheck, actionlint and the full race test suite.
+- `.github/workflows/release.yml` runs on every push to `main` that changes code. Pushes that change only Markdown files, `docs/` or `.gitignore` don't trigger it. It does these steps:
+  - runs the same checks;
+  - picks the next version with `scripts/next-version.sh` (`v0.1.0`, then `v0.1.1`, `v0.1.2`, …);
+  - builds both programs with `scripts/release.sh`;
+  - publishes a GitHub release with the archive, `SHA256SUMS`, `install.sh` and `uninstall.sh`;
+  - installs that release on a clean runner, checks the result, runs the installer again to confirm nothing changes, and uninstalls.
+- Releases run one at a time, so two pushes never get the same version. Rerunning a release for a commit that already has a version reuses that version.
 
-To publish a release: `git tag v1.0.0 && git push origin v1.0.0`.
+To start a new major or minor version, push a tag: `git tag v1.0.0 && git push origin v1.0.0`. The next pushes to `main` then become `v1.0.1`, `v1.0.2`, and so on.
 
 How it works underneath: Claude Code has no public API for a running chat, so the program types into the chat's tmux pane (`paste-buffer`, `send-keys`), reads the screen with `capture-pane`, and reads replies from Claude's saved conversation in `~/.claude/projects`. That format is internal to Claude Code and can change between versions.

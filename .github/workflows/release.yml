@@ -2,10 +2,19 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - ".gitignore"
 
 permissions:
   contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 env:
   ARCHIVE: claude-remote-control-darwin-arm64.tar.gz
@@ -16,9 +25,36 @@ jobs:
   test:
     uses: ./.github/workflows/ci.yml
 
+  version:
+    name: Pick the version
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Pick the version
+        id: pick
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then
+            tag="$REF_NAME"
+          else
+            tag="$(scripts/next-version.sh)"
+          fi
+          echo "Releasing $tag"
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+
   build:
     name: Build and publish
-    needs: test
+    needs: version
     runs-on: macos-latest
     timeout-minutes: 20
     permissions:
@@ -39,23 +75,23 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
           files=("dist/$ARCHIVE" dist/SHA256SUMS install.sh uninstall.sh)
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${files[@]}" --clobber
           else
-            gh release create "$TAG" "${files[@]}" --title "$TAG" --generate-notes --verify-tag
+            gh release create "$TAG" "${files[@]}" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
           fi
 
   install-check:
     name: Install the release on a clean Mac
-    needs: build
+    needs: [version, build]
     runs-on: macos-latest
     timeout-minutes: 40
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ needs.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v5
 
