@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f4f6f3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111513" media="(prefers-color-scheme: dark)">
+<title>Claude remote</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230d6b57'/%3E%3Cpath d='M9 10l6 6-6 6M17 22h7' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<div id="offline" class="offline" role="status" hidden>Can’t reach your Mac. Trying again…</div>
+
+<main id="login" class="login" hidden>
+  <h1>Open the link from your Mac</h1>
+  <p id="login-message">Run <code>claude --remoteControl</code>, then open the link it copies. You can also paste it here.</p>
+  <form id="login-form">
+    <label for="login-link">Link</label>
+    <input id="login-link" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://…#key=…">
+    <button type="submit" class="primary">Continue</button>
+  </form>
+</main>
+
+<main id="list" class="list" hidden>
+  <header class="list-header">
+    <h1>Chats</h1>
+    <label class="visually-hidden" for="search">Search chats</label>
+    <input id="search" type="search" placeholder="Search title or folder" autocomplete="off">
+  </header>
+  <div id="list-body" aria-live="polite"></div>
+</main>
+
+<div id="chat" class="chat" hidden>
+  <header class="chat-header">
+    <a href="/" class="back" aria-label="All chats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></a>
+    <div class="chat-heading">
+      <h1 id="chat-title"></h1>
+      <p id="chat-status" role="status"></p>
+    </div>
+  </header>
+  <main id="scroller" class="scroller">
+    <div class="thread">
+      <button id="earlier" type="button" class="quiet" hidden>Show earlier messages</button>
+      <div id="messages"></div>
+      <div id="working" class="working" hidden>
+        <div id="working-updates"></div>
+        <p class="working-label"><span class="pulse" aria-hidden="true"></span>Claude is working</p>
+      </div>
+    </div>
+  </main>
+  <footer class="dock">
+    <div id="notice" class="notice" role="alert" hidden>
+      <p id="notice-text"></p>
+      <div id="notice-actions" class="actions"></div>
+    </div>
+    <section id="question" class="question" aria-label="Claude is asking" hidden>
+      <div id="question-plan" class="question-plan" hidden></div>
+      <pre id="question-text"></pre>
+      <div id="question-options" class="options"></div>
+      <button type="button" class="quiet" data-key="escape">Cancel and write a message</button>
+      <details id="question-more">
+        <summary>More keys</summary>
+        <div class="keys">
+          <button type="button" data-key="up" aria-label="Up">↑</button>
+          <button type="button" data-key="down" aria-label="Down">↓</button>
+          <button type="button" data-key="left" aria-label="Left">←</button>
+          <button type="button" data-key="right" aria-label="Right">→</button>
+          <button type="button" data-key="space">Space</button>
+          <button type="button" data-key="enter">Enter</button>
+          <button type="button" data-key="escape">Esc</button>
+        </div>
+      </details>
+    </section>
+    <form id="composer" class="composer">
+      <label class="visually-hidden" for="prompt">Message</label>
+      <textarea id="prompt" rows="1" placeholder="Message Claude" enterkeyhint="enter"></textarea>
+      <div id="composer-row" class="composer-row">
+        <label class="plan"><input id="plan" type="checkbox"><span>Plan first</span></label>
+        <div class="composer-actions">
+          <button id="mic" type="button" class="mic" aria-label="Speak your message" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+          </button>
+          <button id="send" type="submit" class="primary">Send</button>
+        </div>
+      </div>
+      <div id="recording" class="recording" hidden>
+        <button id="mic-cancel" type="button" class="round" aria-label="Cancel recording">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+        <div class="recording-info" role="status">
+          <span class="rec-dot" aria-hidden="true"></span>
+          <span id="mic-label"></span>
+          <span id="mic-time" class="mic-time"></span>
+        </div>
+        <div id="mic-meter" class="meter" aria-hidden="true"><span id="mic-level"></span></div>
+        <button id="mic-done" type="button" class="round primary" aria-label="Stop and turn into text">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+        </button>
+      </div>
+    </form>
+  </footer>
+</div>
+<noscript>This page needs JavaScript.</noscript>
+<script src="/assets/app.js" type="module"></script>
+</body>
+</html>

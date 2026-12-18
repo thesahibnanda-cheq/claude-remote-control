@@ -1,0 +1,93 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  ARCHIVE: claude-remote-control-darwin-arm64.tar.gz
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build and publish
+    needs: test
+    runs-on: macos-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Check the runner is Apple Silicon
+        run: test "$(uname -m)" = arm64
+
+      - name: Build
+        run: scripts/release.sh dist
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          files=("dist/$ARCHIVE" dist/SHA256SUMS install.sh uninstall.sh)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${files[@]}" --clobber
+          else
+            gh release create "$TAG" "${files[@]}" --title "$TAG" --generate-notes --verify-tag
+          fi
+
+  install-check:
+    name: Install the release on a clean Mac
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install
+        run: ./install.sh --version "$TAG"
+
+      - name: Check what was installed
+        run: |
+          eval "$(/opt/homebrew/bin/brew shellenv)"
+          for tool in tmux cloudflared whisper-server ffmpeg; do
+            command -v "$tool"
+          done
+          test -f "$HOME/whisper/models/ggml-base.en.bin"
+          "$HOME/.claude-remote-control/bin/claude-remote-control" --help
+          zsh -n "$HOME/.zshrc"
+          grep -qxF '# >>> claude-remote-control >>>' "$HOME/.zshrc"
+          test "$(grep -c 'ai_hooks -agent claude' "$HOME/.claude/settings.json")" = 2
+          old_sessions="$(zsh -c 'source "$HOME/.zshrc"; claude --oldSession --json')"
+          test "$old_sessions" = "[]"
+          remote_help="$(zsh -c 'source "$HOME/.zshrc"; claude --remoteControl --help')"
+          grep -qF 'claude --remoteControl <session-id>' <<<"$remote_help"
+
+      - name: Running it again changes nothing
+        run: |
+          before="$(shasum "$HOME/.zshrc" "$HOME/.claude/settings.json")"
+          ./install.sh --version "$TAG" | tee second-run.log
+          grep -qF 'already set up' second-run.log
+          test "$before" = "$(shasum "$HOME/.zshrc" "$HOME/.claude/settings.json")"
+
+      - name: Uninstall
+        run: |
+          ./uninstall.sh
+          test ! -e "$HOME/.claude-remote-control"
+          if grep -qF 'claude-remote-control >>>' "$HOME/.zshrc"; then exit 1; fi
+          if grep -qF 'ai_hooks' "$HOME/.claude/settings.json"; then exit 1; fi
