@@ -98,14 +98,13 @@ func (a *App) Run(ctx context.Context, sessionID string) error {
 	if err != nil {
 		return fmt.Errorf("start server: %w", err)
 	}
+	defer listener.Close()
 	key, err := httpServer.NewSecret()
 	if err != nil {
-		_ = listener.Close()
 		return err
 	}
 	remote, err := httpServer.New(httpServer.Config{Provider: a.provider, Receiver: a.receiver, Key: key, Port: a.Port})
 	if err != nil {
-		_ = listener.Close()
 		return err
 	}
 	server := &http.Server{Handler: remote.Handler(), ReadTimeout: _readTimeout, ReadHeaderTimeout: _headerTimeout, ErrorLog: log.Default()}
