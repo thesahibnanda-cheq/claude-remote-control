@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -11,7 +12,10 @@ import (
 	"time"
 )
 
-const _stopTimeout = 5 * time.Second
+const (
+	_stopTimeout       = 5 * time.Second
+	_killRetryInterval = 20 * time.Millisecond
+)
 
 type StartProcessRequest struct {
 	Command string
@@ -21,22 +25,28 @@ type StartProcessRequest struct {
 
 type Process struct {
 	pid      int
+	exited   chan struct{}
 	done     chan struct{}
 	stopOnce sync.Once
 }
 
 func StartProcess(req StartProcessRequest) (*Process, error) {
-	output, input := io.Pipe()
+	output, input, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
 	cmd := exec.Command(req.Command, req.Args...)
 	cmd.Stdout = input
 	cmd.Stderr = input
-	cmd.WaitDelay = _outputWaitDelay
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
-		return nil, err
+	startErr := cmd.Start()
+	_ = input.Close()
+	if startErr != nil {
+		_ = output.Close()
+		return nil, startErr
 	}
 
-	process := &Process{pid: cmd.Process.Pid, done: make(chan struct{})}
+	process := &Process{pid: cmd.Process.Pid, exited: make(chan struct{}), done: make(chan struct{})}
 	linesRead := make(chan struct{})
 	go func() {
 		defer close(linesRead)
@@ -44,7 +54,14 @@ func StartProcess(req StartProcessRequest) (*Process, error) {
 	}()
 	go func() {
 		_ = cmd.Wait()
-		_ = input.Close()
+		close(process.exited)
+		outputDeadline := time.NewTimer(_outputWaitDelay)
+		select {
+		case <-linesRead:
+		case <-outputDeadline.C:
+		}
+		outputDeadline.Stop()
+		_ = output.Close()
 		<-linesRead
 		close(process.done)
 	}()
@@ -59,11 +76,25 @@ func (p *Process) Stop() {
 	p.stopOnce.Do(func() {
 		_ = syscall.Kill(-p.pid, syscall.SIGTERM)
 		select {
-		case <-p.done:
+		case <-p.exited:
+			p.killGroupUntilDone()
 		case <-time.After(_stopTimeout):
 			_ = syscall.Kill(-p.pid, syscall.SIGKILL)
 		}
 	})
+}
+
+func (p *Process) killGroupUntilDone() {
+	retry := time.NewTicker(_killRetryInterval)
+	defer retry.Stop()
+	for {
+		_ = syscall.Kill(-p.pid, syscall.SIGKILL)
+		select {
+		case <-p.done:
+			return
+		case <-retry.C:
+		}
+	}
 }
 
 func readLines(output io.Reader, onLine func(line string)) {

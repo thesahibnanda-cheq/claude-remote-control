@@ -79,6 +79,49 @@ func TestProcess_StopEndsChildrenToo(t *testing.T) {
 	}
 }
 
+func TestProcess_StopEndsChildrenThatMissedTheSignal(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "marker")
+	started := make(chan struct{})
+	process, err := StartProcess(StartProcessRequest{
+		Command: "sh",
+		Args:    []string{"-c", `(trap "" TERM; echo started; sleep 2; touch "$0") & wait`, marker},
+		OnLine: func(line string) {
+			if strings.Contains(line, "started") {
+				close(started)
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	<-started
+	begin := time.Now()
+	process.Stop()
+	waitForExit(t, process)
+	if elapsed := time.Since(begin); elapsed > 500*time.Millisecond {
+		t.Errorf("stopping took %v", elapsed)
+	}
+	time.Sleep(2300 * time.Millisecond)
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Error("a child that ignored SIGTERM kept running after Stop")
+	}
+}
+
+func TestProcess_DoneDoesNotWaitLongForChildrenHoldingOutput(t *testing.T) {
+	process, err := StartProcess(StartProcessRequest{
+		Command: "sh",
+		Args:    []string{"-c", "sleep 5 & echo leaving"},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	begin := time.Now()
+	waitForExit(t, process)
+	if elapsed := time.Since(begin); elapsed > 2*time.Second {
+		t.Errorf("done took %v", elapsed)
+	}
+}
+
 func TestStartProcess_UnknownCommand(t *testing.T) {
 	if _, err := StartProcess(StartProcessRequest{Command: "definitely-not-a-command"}); err == nil {
 		t.Error("expected an error")
