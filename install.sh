@@ -389,19 +389,24 @@ shell_function() {
 	bin="$(printf '%q' "$BIN_DIR")"
 	IFS= read -r -d '' template <<'EOF' || true
 claude() {
-  if [[ "$1" == "--oldSession" ]]; then
-    shift
-    @BIN@/ai_hooks -agent claude --oldSession "$@"
-  elif [[ "$1" == "--remoteControl" ]]; then
+  local -a launch
+  if [[ "$1" == "--remoteControl" ]]; then
     shift
     @BIN@/claude-remote-control "$@"
-  elif (( ${@[(Ie)-p]} || ${@[(Ie)--print]} )) || [[ ! -t 2 ]]; then
-    command claude "$@"
+    return
+  elif [[ "$1" == "--oldSession" ]]; then
+    shift
+    launch=(@BIN@/ai_hooks -agent claude --oldSession)
+  else
+    launch=(command claude)
+  fi
+  if (( ${@[(Ie)-p]} || ${@[(Ie)--print]} || ${@[(Ie)--json]} )) || [[ ! -t 2 ]]; then
+    "${launch[@]}" "$@"
   else
     local exit_note exit_code session_id
-    exit_note=$(mktemp "${TMPDIR:-/tmp}/claude-exit.XXXXXX") || { command claude "$@"; return; }
+    exit_note=$(mktemp "${TMPDIR:-/tmp}/claude-exit.XXXXXX") || { "${launch[@]}" "$@"; return; }
     {
-      CLAUDE_EXIT_NOTE_FILE="$exit_note" command claude "$@"
+      CLAUDE_EXIT_NOTE_FILE="$exit_note" "${launch[@]}" "$@"
       exit_code=$?
       session_id=$(<"$exit_note")
       if [[ "$session_id" =~ '^[0-9A-Za-z_-]+$' ]]; then

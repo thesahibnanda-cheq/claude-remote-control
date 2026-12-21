@@ -659,8 +659,20 @@ exit 7`)
 	if output := s.zsh("claude --remoteControl --help"); !strings.Contains(output, "claude --remoteControl <session-id>") {
 		t.Errorf("--remoteControl:\n%s", output)
 	}
-	if output := s.zsh("claude --oldSession --json"); !strings.Contains(output, "[]") {
+	if output := s.zsh("claude --oldSession --json"); !strings.Contains(output, "[]") || strings.Contains(output, "Continue from phone") {
 		t.Errorf("--oldSession:\n%s", output)
+	}
+
+	s.writeFile(filepath.Join(s.binDir(), "ai_hooks"), `#!/bin/sh
+echo "ai_hooks $*" >>"$FAKE_LOG"
+[ -n "$CLAUDE_EXIT_NOTE_FILE" ] && echo "old-chat-456" >"$CLAUDE_EXIT_NOTE_FILE"
+exit 5
+`, 0o755)
+	if output := s.zsh("claude --oldSession; echo exit=$?"); !strings.Contains(output, "Continue from phone: claude --remoteControl old-chat-456") || !strings.Contains(output, "exit=5") {
+		t.Errorf("resumed old session:\n%s", output)
+	}
+	if !strings.Contains(s.calls(), "ai_hooks -agent claude --oldSession") {
+		t.Errorf("ai_hooks was not called for --oldSession:\n%s", s.calls())
 	}
 	if leftovers, _ := filepath.Glob(filepath.Join(s.env["TMPDIR"], "claude-exit.*")); len(leftovers) != 0 {
 		t.Errorf("exit notes were left behind: %v", leftovers)
